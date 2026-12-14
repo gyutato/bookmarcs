@@ -1,6 +1,6 @@
 {
   "name": "bookmarcs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bookmark text you drag in the transcript, read it in a side pane, and jump back to where it was.",
   "author": { "name": "gyutato" },
   "types": "./types/index.d.ts"

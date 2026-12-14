@@ -53,7 +53,7 @@ const pickTheme = ($: Engine, value: string, previous: string) =>
 // The person typing `/<command>` at the fullscreen prompt.
 const run = (
   $: Engine,
-  command: 'marcs' | 'marcs-pane' | 'marcs-ask' | 'marcs-send',
+  command: 'marcs-add' | 'marcs' | 'marcs-ask' | 'marcs-send',
   args = '',
 ) =>
   $.command.run({
@@ -187,18 +187,18 @@ const world = (on: On) => {
   return seen
 }
 
-test('/marcs adds a row selection, keeps it with the transcript, opens the pane', async ($, on) => {
+test('/marcs-add adds a row selection, keeps it with the transcript, opens the pane', async ($, on) => {
   const seen = world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(seen.commands).toEqual([
+    { name: 'marcs-add', immediate: true },
     { name: 'marcs', immediate: true },
-    { name: 'marcs-pane', immediate: true },
     { name: 'marcs-ask', immediate: true },
     { name: 'marcs-send', immediate: true },
   ])
 
   seen.selection = ROW
-  const ran = await run($, 'marcs')
+  const ran = await run($, 'marcs-add')
 
   expect(ran.text).toBeUndefined()
   expect(seen.stored).toEqual([{ id: 1, requestId: 'msg-1', text: ROW.text, addedAt: NOW }])
@@ -206,9 +206,9 @@ test('/marcs adds a row selection, keeps it with the transcript, opens the pane'
   expect(seen.panes).toEqual(['bookmarcs'])
   expect(seen.toasts).toEqual(['북마크를 추가했습니다 (1개).'])
 
-  // A second /marcs while the pane is open leaves the pane as it is.
+  // A second /marcs-add while the pane is open leaves the pane as it is.
   seen.selection = { text: '두 번째', requestId: 'msg-2' }
-  await run($, 'marcs')
+  await run($, 'marcs-add')
   expect(seen.opens).toEqual([undefined])
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
@@ -220,10 +220,10 @@ test('/marcs adds a row selection, keeps it with the transcript, opens the pane'
   }
 })
 
-test('/marcs refuses a selection that lies in no single row', async ($, on) => {
+test('/marcs-add refuses a selection that lies in no single row', async ($, on) => {
   const seen = world(on)
   seen.selection = { text: '여러 row에 걸친 텍스트' }
-  const ran = await run($, 'marcs')
+  const ran = await run($, 'marcs-add')
 
   expect(ran.text).toBeUndefined()
   expect(seen.toasts).toEqual([expect.stringMatching(/한 메시지\(row\) 안의 선택만/)])
@@ -232,13 +232,13 @@ test('/marcs refuses a selection that lies in no single row', async ($, on) => {
   expect(seen.panes).toEqual([])
 })
 
-test('/marcs says so when nothing is selected', async ($, on) => {
+test('/marcs-add says so when nothing is selected', async ($, on) => {
   const seen = world(on)
 
   for (const selection of [undefined, { text: '  \n', requestId: 'msg-1' }]) {
     seen.selection = selection
     seen.toasts = []
-    const ran = await run($, 'marcs')
+    const ran = await run($, 'marcs-add')
 
     expect(ran.text).toBeUndefined()
     expect(seen.toasts).toEqual([expect.stringMatching(/선택한 텍스트가 없습니다/)])
@@ -289,7 +289,7 @@ test('the pane refuses a selection outside a row and says why', async ($, on) =>
 test('pressing a bookmark scrolls the transcript to its row', async ($, on) => {
   const seen = world(on)
   seen.selection = ROW
-  await run($, 'marcs')
+  await run($, 'marcs-add')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   // The kit holds no transcript, so nothing beneath answers a scroll to a
@@ -322,7 +322,7 @@ test('a bookmark is deleted with its button, the rest kept', async ($, on) => {
   for (const surface of SURFACES) {
     for (const requestId of ['a', 'b']) {
       seen.selection = { text: `${surface} ${requestId}`, requestId }
-      await run($, 'marcs')
+      await run($, 'marcs-add')
     }
 
     const [first, second] = seen.stored
@@ -341,16 +341,16 @@ test('a bookmark is deleted with its button, the rest kept', async ($, on) => {
   }
 })
 
-test('/marcs-pane opens the pane and folds it again', async ($, on) => {
+test('/marcs opens the pane and folds it again', async ($, on) => {
   const seen = world(on)
 
-  expect(await run($, 'marcs-pane')).toMatchObject({ text: undefined })
+  expect(await run($, 'marcs')).toMatchObject({ text: undefined })
   expect(seen.panes).toEqual(['bookmarcs'])
 
-  await run($, 'marcs-pane')
+  await run($, 'marcs')
   expect(seen.panes).toEqual([])
 
-  await run($, 'marcs-pane')
+  await run($, 'marcs')
   expect(seen.panes).toEqual(['bookmarcs'])
 })
 
@@ -359,20 +359,20 @@ test("a pane behind another plugin's comes in front, and folds once it shows", a
   seen.panes = ['bookmarcs']
 
   seen.selection = ROW
-  expect(await run($, 'marcs')).toMatchObject({ text: undefined })
+  expect(await run($, 'marcs-add')).toMatchObject({ text: undefined })
   expect(seen.stored).toHaveLength(1)
   expect(seen.isShown).toBe(true)
   expect(seen.opens).toEqual([undefined, true])
 
-  // Another plugin's pane comes in front again: /marcs-pane shows ours.
+  // Another plugin's pane comes in front again: /marcs shows ours.
   seen.isShown = false
   seen.opens = []
-  expect(await run($, 'marcs-pane')).toMatchObject({ text: undefined })
+  expect(await run($, 'marcs')).toMatchObject({ text: undefined })
   expect(seen.panes).toEqual(['bookmarcs'])
   expect(seen.isShown).toBe(true)
   expect(seen.opens).toEqual([undefined, true])
 
-  await run($, 'marcs-pane')
+  await run($, 'marcs')
   expect(seen.panes).toEqual([])
 })
 
@@ -382,13 +382,13 @@ test("a pane kept behind another plugin's says how to show it", async ($, on) =>
   seen.isFocusRefused = true
 
   const behind = expect.stringMatching(/다른 pane 뒤에 열려 있습니다/)
-  expect((await run($, 'marcs-pane')).text).toBeUndefined()
+  expect((await run($, 'marcs')).text).toBeUndefined()
   expect(seen.toasts).toEqual([behind])
   expect(seen.panes).toEqual(['bookmarcs'])
 
   seen.selection = ROW
   seen.toasts = []
-  expect((await run($, 'marcs')).text).toBeUndefined()
+  expect((await run($, 'marcs-add')).text).toBeUndefined()
   expect(seen.toasts).toEqual(['북마크를 추가했습니다 (1개).', behind])
   expect(seen.stored).toHaveLength(1)
 })
@@ -397,7 +397,7 @@ test('a pane the terminal places nowhere says why', async ($, on) => {
   const seen = world(on)
   seen.unplaced = 'terminal is 90 columns wide'
 
-  for (const command of ['marcs-pane', 'marcs'] as const) {
+  for (const command of ['marcs', 'marcs-add'] as const) {
     seen.selection = ROW
     seen.toasts = []
     expect((await run($, command)).text).toBeUndefined()
@@ -408,11 +408,11 @@ test('a pane the terminal places nowhere says why', async ($, on) => {
 test('a selection past what a transcript keeps is refused, the rest kept', async ($, on) => {
   const seen = world(on)
   seen.selection = ROW
-  await run($, 'marcs')
+  await run($, 'marcs-add')
 
   seen.selection = { text: 'x'.repeat(100_000), requestId: 'msg-2' }
   seen.toasts = []
-  const ran = await run($, 'marcs')
+  const ran = await run($, 'marcs-add')
 
   expect(ran.text).toBeUndefined()
   expect(seen.toasts).toEqual([expect.stringMatching(/약 100,000자까지 저장됩니다/)])
@@ -442,11 +442,11 @@ const cursorOn = async <P extends RenderSurface>(ui: Mounted<P, 'Pane'>) =>
 const hintsOn = async <P extends RenderSurface>(ui: Mounted<P, 'Pane'>) =>
   (await ui.findAll({ type: 'Text', text: /^▐.+▌ \S+$/ })).map(one => one.text)
 
-// One /marcs for each text, each selected in a row of its own.
+// One /marcs-add for each text, each selected in a row of its own.
 const addAll = async ($: Engine, seen: ReturnType<typeof world>, texts: readonly string[]) => {
   for (const [index, text] of texts.entries()) {
     seen.selection = { text, requestId: `msg-${index + 1}` }
-    await run($, 'marcs')
+    await run($, 'marcs-add')
   }
 }
 
@@ -537,10 +537,10 @@ const own = (list: readonly Bookmark[], cursor?: number, selection?: UiSelection
 test('a bookmark row shows its number, when it was added and a delete mark', async ($, on) => {
   const seen = world(on)
   seen.selection = ROW
-  await run($, 'marcs')
+  await run($, 'marcs-add')
   await seen.clock.set(Date.UTC(2026, 11, 14, 5, 30))
   seen.selection = { text: '두 번째', requestId: 'msg-2' }
-  await run($, 'marcs')
+  await run($, 'marcs-add')
 
   expect(seen.stored.map(one => one.addedAt)).toEqual([NOW, Date.UTC(2026, 11, 14, 5, 30)])
 
@@ -1083,7 +1083,7 @@ for (const { name, env, realPath, at } of MACHINES) {
     await seen.clock.settle()
 
     seen.selection = ROW
-    await run($, 'marcs')
+    await run($, 'marcs-add')
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     expect(await ui.find({ type: 'Text', text: at })).toBeDefined()
     await ui.unmount()
@@ -1096,7 +1096,7 @@ test('a zone this environment does not know draws the times in UTC', async ($, o
     e.key === 'zone' ? { value: { value: '+99:99', version: 1 } } : next(e),
   )
   seen.selection = ROW
-  await run($, 'marcs')
+  await run($, 'marcs-add')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: '04:12' })).toBeDefined()
@@ -1259,7 +1259,7 @@ test('each open of the pane asks the dock for its width, the view none', async (
 
   // Another plugin's pane in front: a retitle, then an open asking the keys.
   seen.isShown = false
-  await run($, 'marcs-pane')
+  await run($, 'marcs')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'view:1' })
 

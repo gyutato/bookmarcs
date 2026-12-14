@@ -43,14 +43,14 @@ claude plugin update bookmarcs
 ## 사용법
 
 1. transcript에서 북마크할 텍스트를 마우스로 드래그합니다. 한 메시지(row) 안에서만 선택합니다.
-2. `/marcs`를 입력합니다. 선택한 텍스트가 북마크에 추가되고, 북마크 pane이 닫혀 있었다면 열립니다.
+2. `/marcs-add`를 입력합니다. 선택한 텍스트가 북마크에 추가되고, 북마크 pane이 닫혀 있었다면 열립니다.
    pane이 이미 열려 있다면 드래그한 뒤 pane 위쪽의 `[ + add ]`를 눌러도 됩니다(마우스만으로 추가).
 3. pane에서 북마크를 누르면 transcript가 그 텍스트가 든 메시지의 시작으로 스크롤되고, 그 북마크가 cursor가 됩니다.
 4. 북마크 오른쪽의 `✕`로 지웁니다.
-5. `/marcs-pane`으로 pane을 열거나 접습니다. pane을 접거나 닫아도 북마크는 남아 있습니다.
-   다른 mod의 pane 뒤에 가려져 있으면 `/marcs`와 `/marcs-pane`이 북마크 pane을 앞으로 가져옵니다. 이때 keyboard focus가 pane으로 옮겨 갈 수 있으며, Esc를 누르면 prompt로 돌아갑니다.
+5. `/marcs`로 pane을 열거나 접습니다. pane을 접거나 닫아도 북마크는 남아 있습니다.
+   다른 mod의 pane 뒤에 가려져 있으면 `/marcs-add`와 `/marcs`가 북마크 pane을 앞으로 가져옵니다. 이때 keyboard focus가 pane으로 옮겨 갈 수 있으며, Esc를 누르면 prompt로 돌아갑니다.
 
-`/marcs`와 `/marcs-pane`은 model이 응답하는 중에도 기다리지 않고 바로 실행됩니다.
+`/marcs-add`와 `/marcs`는 model이 응답하는 중에도 기다리지 않고 바로 실행됩니다.
 
 ### 코멘트를 쌓아 한 번에 보내기
 

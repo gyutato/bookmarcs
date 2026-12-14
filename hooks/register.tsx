@@ -798,12 +798,12 @@ const STEPS = [
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'marcs',
+      name: 'marcs-add',
       description: '드래그한 텍스트를 북마크에 추가하고 북마크 pane을 엽니다',
       immediate: true,
     })
     await $.command.register({
-      name: 'marcs-pane',
+      name: 'marcs',
       description: '북마크 pane을 열거나 접습니다',
       immediate: true,
     })
@@ -842,7 +842,7 @@ export const register: Register = on => {
 
   // Each command answers in a toast, as the pane's add Button does, and
   // leaves the transcript no row: a row answered mid-turn goes to the model.
-  on('command.run', { command: 'marcs' }, async $ => {
+  on('command.run', { command: 'marcs-add' }, async $ => {
     const added = await addSelection($)
     $.ui.toast(added.message)
 
@@ -865,7 +865,7 @@ export const register: Register = on => {
     return {}
   })
 
-  on('command.run', { command: 'marcs-pane' }, async $ => {
+  on('command.run', { command: 'marcs' }, async $ => {
     if (await isPaneShown($)) {
       await $.ui.close({ id: PANE })
 
