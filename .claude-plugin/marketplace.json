@@ -1,0 +1,6 @@
+{
+  "name": "bookmarcs",
+  "description": "bookmarcs: per-session bookmarks of transcript text for Claude Code.",
+  "owner": { "name": "gyutato" },
+  "plugins": [{ "name": "bookmarcs", "source": "./" }]
+}
