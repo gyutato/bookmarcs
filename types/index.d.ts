@@ -11,6 +11,20 @@ export type Bookmark = {
   addedAt?: number
 }
 
+/** A dragged text and what the person asks about it, kept until sent. */
+export type Comment = {
+  /** Unique within the session's list: one more than the highest id in it. */
+  id: number
+  /** The transcript row the quote was selected in. */
+  requestId: string
+  quote: string
+  note: string
+  addedAt: number
+}
+
+/** A selection held while the pane's Input takes its note; `quote` '' for none. */
+export type Asking = { requestId: string; quote: string }
+
 declare module 'claude-code' {
   interface PluginState {
     bookmarcs: {
@@ -34,6 +48,9 @@ declare module 'claude-code' {
        * before an expand mark opened one.
        */
       view: string
+      /** The comments not yet sent, in the order added. */
+      comments: Shaped<Comment[]>
+      asking: Asking
     }
   }
 }

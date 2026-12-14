@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Bookmark } from '../types'
+import type { Asking, Bookmark, Comment } from '../types'
 
 const PANE = 'bookmarcs'
 const TITLE = '북마크'
@@ -34,6 +34,19 @@ const scheme = atom({ plugin: 'bookmarcs', key: 'scheme' } as const, 'dark')
 const zone = atom({ plugin: 'bookmarcs', key: 'zone' } as const, '')
 // The text of the bookmark the view pane shows, as it was dragged.
 const view = atom({ plugin: 'bookmarcs', key: 'view' } as const, '')
+// The comments not yet sent: each a dragged quote and the person's note on
+// it. Kept with the transcript as the bookmarks are, and emptied by a send.
+const COMMENTS_SHAPE = 'comments-1'
+const comments = atom({ plugin: 'bookmarcs', key: 'comments' } as const, [], {
+  shape: COMMENTS_SHAPE,
+})
+// The selection the pane's Input is taking a note for; none while `quote`
+// is ''.
+const NOT_ASKING: Asking = { requestId: '', quote: '' }
+const asking = atom({ plugin: 'bookmarcs', key: 'asking' } as const, NOT_ASKING)
+// The key of the Input that takes a note. While the ring is on it the
+// pane's letter keys are its typing.
+const NOTE = 'note'
 
 // What the pane drew last (the render hook's) and where its focus ring is
 // (the `ui.focus` hook's and focusOn's), held here so a key is answered at
@@ -132,12 +145,16 @@ export const localZone = async ($: EngineInterface) => {
 
 type Added = { isAdded: boolean; message: string }
 
-const addSelection = async ($: EngineInterface): Promise<Added> => {
+// The person's selection when it lies in one transcript row, else why not;
+// `verb` is what was to be done with it (`북마크할`).
+const selectionIn = async (
+  $: EngineInterface,
+  verb: string,
+): Promise<{ requestId: string; text: string } | { message: string }> => {
   const selected = await $.ui.selection()
 
   if (selected === undefined || selected.text.trim() === '') {
     return {
-      isAdded: false,
       message:
         '선택한 텍스트가 없습니다. fullscreen transcript에서 텍스트를 드래그한 뒤 다시 시도하세요.',
     }
@@ -147,11 +164,21 @@ const addSelection = async ($: EngineInterface): Promise<Added> => {
 
   if (requestId === undefined) {
     return {
-      isAdded: false,
-      message:
-        '한 메시지(row) 안의 선택만 북마크할 수 있습니다. 여러 row에 걸친 선택, prompt나 pane 안의 선택, 화면에서 멀리 벗어난 row의 선택은 위치를 알 수 없어 추가하지 않습니다.',
+      message: `한 메시지(row) 안의 선택만 ${verb} 수 있습니다. 여러 row에 걸친 선택, prompt나 pane 안의 선택, 화면에서 멀리 벗어난 row의 선택은 위치를 알 수 없어 추가하지 않습니다.`,
     }
   }
+
+  return { requestId, text }
+}
+
+const addSelection = async ($: EngineInterface): Promise<Added> => {
+  const selected = await selectionIn($, '북마크할')
+
+  if ('message' in selected) {
+    return { isAdded: false, message: selected.message }
+  }
+
+  const { requestId, text } = selected
 
   const addedAt = await $.clock.now()
   let added: Added = { isAdded: false, message: '' }
@@ -312,6 +339,166 @@ export const enterOn = async ($: EngineInterface, { list, cursor: id, ring: held
 // Adds the person's selection and says how it went: the add Button and `a`.
 const addAndTell = async ($: EngineInterface) => {
   $.ui.toast((await addSelection($)).message)
+}
+
+// Brings an element of the comments into the pane's view, under however
+// many bookmarks; a pane that cannot scroll there stays as it is.
+const reveal = ($: EngineInterface, key: string) =>
+  $.ui
+    .scroll({ to: { key }, in: PANE, block: 'nearest' })
+    .then(() => undefined)
+    .catch(() => undefined)
+
+// Keeps a comment: the quote as dragged, the spaces a selection leaves at
+// its lines' ends dropped, and the note. Says how it went.
+const addComment = async ($: EngineInterface, { requestId, quote }: Asking, note: string) => {
+  const addedAt = await $.clock.now()
+  let count = 0
+  let added = 0
+
+  try {
+    await update(
+      $,
+      comments,
+      list => {
+        const id = list.reduce((max, one) => Math.max(max, one.id), 0) + 1
+        count = list.length + 1
+        added = id
+
+        return [...list, { id, requestId, quote, note, addedAt }]
+      },
+      { lasts: 'transcript' },
+    )
+  } catch (error) {
+    $.ui.toast(
+      `코멘트를 저장하지 못했습니다. 쌓인 코멘트를 먼저 보내거나 지운 뒤 다시 시도하세요. (${error instanceof Error ? error.message : String(error)})`,
+    )
+
+    return false
+  }
+
+  $.ui.toast(`코멘트를 추가했습니다 (${count}개). /marcs-send로 한 번에 보냅니다.`)
+  await reveal($, `ask:${added}`)
+
+  return true
+}
+
+// Ends the note taking: the Input goes, and the letter keys are the pane's
+// again.
+const stopAsking = async ($: EngineInterface) => {
+  await update($, asking, () => NOT_ASKING)
+
+  if (shown.ring === NOTE) {
+    shown.ring = ''
+    await update($, ring, () => '')
+  }
+}
+
+// Starts a comment on the person's selection. With a note it is kept at
+// once; without, the pane's Input takes the note, the selection held till
+// then, and the keys go to the pane for it.
+const ask = async ($: EngineInterface, note: string) => {
+  const selected = await selectionIn($, '코멘트를 달')
+
+  if ('message' in selected) {
+    $.ui.toast(selected.message)
+
+    return
+  }
+
+  const held = { requestId: selected.requestId, quote: selected.text }
+
+  if (note !== '') {
+    await showPane($)
+    await addComment($, held, note)
+
+    return
+  }
+
+  await update($, asking, () => held)
+  const opened = await $.ui.open({ id: PANE, title: TITLE, columns: DOCK_COLUMNS, focus: true })
+
+  if (!opened.isPlaced) {
+    await stopAsking($)
+    $.ui.toast(`북마크 pane을 열지 못했습니다: ${opened.reason}`)
+
+    return
+  }
+
+  const { deny } = await $.ui
+    .focus({ requestId: PANE, key: NOTE })
+    .catch((error: unknown) => ({ deny: String(error) }))
+
+  if (deny === undefined) {
+    shown.ring = NOTE
+    await update($, ring, () => NOTE)
+  } else {
+    $.ui.toast('pane의 입력칸을 누르거나 ctrl+x tab으로 pane에 들어가 코멘트를 적으세요.')
+  }
+
+  await reveal($, NOTE)
+}
+
+// The Input's Enter: the note for the held selection.
+const submitNote = async ($: EngineInterface, value: string) => {
+  const held = await read($, asking)
+  const note = value.trim()
+
+  if (held.quote === '') {
+    return
+  }
+
+  if (note === '') {
+    $.ui.toast('코멘트가 비어 있습니다. 내용을 적고 Enter를 누르세요.')
+
+    return
+  }
+
+  if (await addComment($, held, note)) {
+    await stopAsking($)
+  }
+}
+
+// The comments as one prompt: each quote as a markdown blockquote, a blank
+// line, which ends the blockquote, and its note; a blank line between two.
+// Exported for the tests.
+export const promptOf = (list: readonly Comment[]) =>
+  list
+    .map(
+      ({ quote, note }) =>
+        `${quote
+          .trim()
+          .split('\n')
+          .map(line => `> ${line.trimEnd()}`)
+          .join('\n')}\n\n${note}`,
+    )
+    .join('\n\n')
+
+// Puts the comments in the prompt box, after what the person has typed
+// there, for them to read over and send; once there, the list is emptied.
+const sendComments = async ($: EngineInterface) => {
+  const list = await read($, comments)
+
+  if (list.length === 0) {
+    $.ui.toast('보낼 코멘트가 없습니다. 텍스트를 드래그한 뒤 /marcs-ask <코멘트>로 추가하세요.')
+
+    return
+  }
+
+  const draft = (await $.prompt.read()).text
+  const filled = await $.prompt.fill({
+    text: `${draft.trim() === '' ? '' : '\n\n'}${promptOf(list)}`,
+    mode: 'append',
+  })
+
+  if (!filled.isFilled) {
+    $.ui.toast('입력창에 넣지 못했습니다. 열려 있는 dialog를 닫은 뒤 다시 시도하세요. 코멘트는 그대로 있습니다.')
+
+    return
+  }
+
+  await update($, comments, () => [], { lasts: 'transcript' })
+  $.ui.toast(`코멘트 ${list.length}개를 입력창에 넣었습니다. 확인한 뒤 Enter로 보내세요(pane에 있다면 먼저 Esc).`)
 }
 
 // While the pane holds the keys: `j`/`k` move the cursor and the ring with
@@ -620,6 +807,16 @@ export const register: Register = on => {
       description: '북마크 pane을 열거나 접습니다',
       immediate: true,
     })
+    await $.command.register({
+      name: 'marcs-ask',
+      description: '드래그한 텍스트에 코멘트를 달아 쌓아 둡니다: /marcs-ask <코멘트>',
+      immediate: true,
+    })
+    await $.command.register({
+      name: 'marcs-send',
+      description: '쌓아 둔 코멘트를 인용과 함께 입력창에 한 번에 넣습니다',
+      immediate: true,
+    })
     // A theme or a zone that cannot be read leaves the dark palette and UTC.
     // The zone is not waited for: the start needs none of it.
     await readTheme($).catch(() => undefined)
@@ -652,6 +849,18 @@ export const register: Register = on => {
     if (added.isAdded) {
       await showPane($)
     }
+
+    return {}
+  })
+
+  on('command.run', { command: 'marcs-ask' }, async ($, e) => {
+    await ask($, e.args.trim())
+
+    return {}
+  })
+
+  on('command.run', { command: 'marcs-send' }, async $ => {
+    await sendComments($)
 
     return {}
   })
@@ -695,8 +904,19 @@ export const register: Register = on => {
   // The plugin takes `j`, `k`, `d` and `a` as TYPED spells them, and Enter
   // on a bookmark's row (enterOn), each answered at once (Shown). The arrows
   // stay the pane's scroll, and Escape returns to the prompt.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: [...TYPED.keys(), 'return'] }, async ($, e, next) => {
-    if (e.ctrl || e.meta) {
+  on('ui.key', { component: 'Pane', requestId: PANE, key: [...TYPED.keys(), 'return', 'escape'] }, async ($, e, next) => {
+    // Escape on the note's Input gives the comment up, and the keys go back
+    // to the prompt as from anywhere in the pane.
+    if (e.key === 'escape') {
+      if (shown.ring === NOTE) {
+        inTurn(() => stopAsking($))
+      }
+
+      return next(e)
+    }
+
+    // On the note's Input every key is its typing, Enter its submit.
+    if (e.ctrl || e.meta || shown.ring === NOTE) {
       return next(e)
     }
 
@@ -719,7 +939,14 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)
+    const { Input } = $.ui.resolve(e)
     const list = await read($, bookmarks)
+    const asks = await read($, comments)
+    const held = await read($, asking)
+    const isAsking = held.quote !== ''
+    // The keys row while the ring is on the note's Input, where the pane's
+    // letter keys are typing.
+    const isNoting = isAsking && e.props.isFocused && (await read($, ring)) === NOTE
     const at = cursorIn(list, await read($, cursor))
     shown.list = list
     shown.cursor = list[at]?.id ?? 0
@@ -748,12 +975,12 @@ export const register: Register = on => {
             <Text color={colors.muted}>{head.saved}</Text>
           </Box>
           {/* Primary: the terminal draws it in the divider's lavender. */}
-          <Button key="add" variant="primary" hotkey="a" onPress={() => addAndTell($)}>
+          <Button key="add" variant="primary" hotkey={isAsking ? undefined : 'a'} onPress={() => addAndTell($)}>
             {head.add}
           </Button>
         </Box>
         {rule}
-        <Box flexDirection="column" overflowY="scroll" gap={list.length === 0 ? 0 : 1}>
+        <Box flexDirection="column" overflowY="scroll" gap={1}>
           {list.length === 0 && (
             <Box flexDirection="column" paddingLeft={1}>
               <Text color={colors.muted}>북마크가 없습니다.</Text>
@@ -787,7 +1014,7 @@ export const register: Register = on => {
                 <Button
                   key={`jump:${bookmark.id}`}
                   plain
-                  autoFocus={isCursor || undefined}
+                  autoFocus={(isCursor && !isAsking) || undefined}
                   onPress={() => pressBookmark($, bookmark)}
                 >
                   <Box flexDirection="column" width={textColumns}>
@@ -831,10 +1058,82 @@ export const register: Register = on => {
               </Box>
             )
           })}
+          {/* The comments not yet sent, under the bookmarks. */}
+          <Box key="asks" flexDirection="row" justifyContent="space-between" paddingLeft={1} gap={1}>
+            <Box flexDirection="row" gap={2}>
+              <Text backgroundColor={colors.yellow} color={colors.ink} weight="bold">
+                {' ASKS '}
+              </Text>
+              <Text color={colors.muted}>{`${asks.length}`}</Text>
+            </Box>
+            <Box flexDirection="row" gap={1}>
+              <Button key="ask" onPress={() => ask($, '')}>
+                + ask
+              </Button>
+              <Button key="send" variant="primary" onPress={() => sendComments($)}>
+                send
+              </Button>
+            </Box>
+          </Box>
+          {isAsking && (
+            <Box flexDirection="column" paddingLeft={1}>
+              <Box flexDirection="row" justifyContent="space-between" gap={1}>
+                <Box width={Math.max(1, room - 2)}>
+                  <Text color={colors.muted} wrap="truncate-end">
+                    {`▎ ${held.quote.trim().replace(/\s+/g, ' ')}`}
+                  </Text>
+                </Box>
+                <Button key="unask" plain onPress={() => stopAsking($)}>
+                  <Text color={colors.pinkText}>✕</Text>
+                </Button>
+              </Box>
+              <Input
+                key={NOTE}
+                autoFocus
+                rows={2}
+                placeholder="이 부분에 대한 코멘트"
+                submitLabel="add"
+                onSubmit={value => submitNote($, value)}
+              />
+            </Box>
+          )}
+          {asks.map(one => (
+            <Box
+              key={`ask:${one.id}`}
+              flexDirection="row"
+              justifyContent="space-between"
+              paddingLeft={1}
+              gap={1}
+            >
+              <Box flexDirection="column" width={Math.max(1, room - 2)}>
+                <Text color={colors.muted} wrap="truncate-end">
+                  {`▎ ${one.quote.trim().replace(/\s+/g, ' ')}`}
+                </Text>
+                <Text color={colors.text}>{one.note}</Text>
+              </Box>
+              <Button
+                key={`unask:${one.id}`}
+                plain
+                onPress={() =>
+                  update($, comments, all => all.filter(each => each.id !== one.id), {
+                    lasts: 'transcript',
+                  })
+                }
+              >
+                <Text color={colors.pinkText}>✕</Text>
+              </Button>
+            </Box>
+          ))}
         </Box>
         {rule}
         <Box flexDirection="row" paddingLeft={1} gap={2}>
-          {hintsFor(e.props.isFocused, list.length === 0, room).map(hint => (
+          {(isNoting
+            ? [
+                { key: '↵', label: 'add' },
+                { key: 'esc', label: 'cancel' },
+              ]
+            : hintsFor(e.props.isFocused, list.length === 0, room)
+          ).map(hint => (
             <Text>
               <Text color={colors.yellow}>▐</Text>
               <Text backgroundColor={colors.yellow} color={colors.ink} weight="bold">

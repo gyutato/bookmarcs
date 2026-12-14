@@ -18,6 +18,7 @@ import {
   keysOf,
   localZone,
   partsOf,
+  promptOf,
   pressBookmark,
   schemeOf,
 } from '../hooks/register'
@@ -50,10 +51,14 @@ const pickTheme = ($: Engine, value: string, previous: string) =>
   })
 
 // The person typing `/<command>` at the fullscreen prompt.
-const run = ($: Engine, command: 'marcs' | 'marcs-pane') =>
+const run = (
+  $: Engine,
+  command: 'marcs' | 'marcs-pane' | 'marcs-ask' | 'marcs-send',
+  args = '',
+) =>
   $.command.run({
     command,
-    args: '',
+    args,
     origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 160 },
   })
@@ -188,6 +193,8 @@ test('/marcs adds a row selection, keeps it with the transcript, opens the pane'
   expect(seen.commands).toEqual([
     { name: 'marcs', immediate: true },
     { name: 'marcs-pane', immediate: true },
+    { name: 'marcs-ask', immediate: true },
+    { name: 'marcs-send', immediate: true },
   ])
 
   seen.selection = ROW
@@ -1338,4 +1345,101 @@ test('the ring on the expand mark makes its bookmark the cursor', async ($, on) 
   expect(await cursorOn(ui)).toBe('02')
   expect(seen.ring).toBe('view:2')
   await ui.unmount()
+})
+
+// The person's prompt box: what it holds, and whether it takes a fill.
+const promptBox = (on: On) => {
+  const box = { text: '', isRefused: false }
+  on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
+  on('prompt.fill', (_, e) => {
+    if (box.isRefused) {
+      return { isFilled: false, refusal: 'dialog' }
+    }
+
+    box.text = e.mode === 'append' ? box.text + e.text : e.text
+
+    return { isFilled: true }
+  })
+
+  return box
+}
+
+test('comments pile up, one a drag, and go to the prompt box together', async ($, on) => {
+  const seen = world(on)
+  const box = promptBox(on)
+
+  seen.selection = { text: 'B안은 구조가 단순하다  \n대신 시간이 더 걸린다', requestId: 'msg-1' }
+  await run($, 'marcs-ask', ' 얼마나 더 걸리나요? ')
+  seen.selection = { text: '캐시를 둔다', requestId: 'msg-2' }
+  await run($, 'marcs-ask', '무효화는 언제?')
+
+  expect(seen.toasts).toEqual([
+    expect.stringMatching(/코멘트를 추가했습니다 \(1개\)/),
+    expect.stringMatching(/코멘트를 추가했습니다 \(2개\)/),
+  ])
+  expect(seen.panes).toEqual(['bookmarcs'])
+  expect(seen.stored).toEqual([])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /무효화/ }))?.text).toBe('무효화는 언제?')
+  expect((await ui.find({ type: 'Text', text: /^▎ 캐시/ }))?.text).toBe('▎ 캐시를 둔다')
+
+  // Refused, the comments stay.
+  box.isRefused = true
+  await ui.press({ key: 'send' })
+  expect(await ui.find({ type: 'Text', text: /무효화/ })).toBeDefined()
+
+  box.isRefused = false
+  box.text = '몇 가지 질문:'
+  await run($, 'marcs-send')
+  expect(box.text).toBe(
+    '몇 가지 질문:\n\n> B안은 구조가 단순하다\n> 대신 시간이 더 걸린다\n\n얼마나 더 걸리나요?\n\n> 캐시를 둔다\n\n무효화는 언제?',
+  )
+  expect(await ui.find({ type: 'Text', text: /무효화/ })).toBeUndefined()
+  expect(seen.toasts.at(-1)).toMatch(/코멘트 2개를 입력창에 넣었습니다/)
+
+  await run($, 'marcs-send')
+  expect(seen.toasts.at(-1)).toMatch(/보낼 코멘트가 없습니다/)
+  await ui.unmount()
+})
+
+test('/marcs-ask with no note takes it in the pane, the selection held', async ($, on) => {
+  const seen = world(on)
+  const box = promptBox(on)
+
+  await run($, 'marcs-ask')
+  expect(seen.toasts).toEqual([expect.stringMatching(/선택한 텍스트가 없습니다/)])
+
+  seen.selection = { text: '여러 row' }
+  await run($, 'marcs-ask', '왜?')
+  expect(seen.toasts.at(-1)).toMatch(/한 메시지\(row\) 안의 선택만 코멘트를 달 수 있습니다/)
+
+  seen.selection = ROW
+  await run($, 'marcs-ask')
+  expect(seen.opens).toEqual([true])
+  seen.selection = undefined
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Input' })).toBeDefined()
+  await ui.input({ key: 'note', kind: 'submit', text: '  ' })
+  expect(seen.toasts.at(-1)).toMatch(/코멘트가 비어 있습니다/)
+  await ui.input({ key: 'note', kind: 'submit', text: '어디까지가 합의인가요?' })
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+
+  await ui.press({ key: 'unask:1' })
+  await ui.press({ key: 'send' })
+  expect(box.text).toBe('')
+
+  seen.selection = ROW
+  await ui.press({ key: 'ask' })
+  await ui.input({ key: 'note', kind: 'submit', text: '어디까지가 합의인가요?' })
+  await ui.press({ key: 'send' })
+  expect(box.text).toBe(`> ${ROW.text}\n\n어디까지가 합의인가요?`)
+  await ui.unmount()
+})
+
+test('a comment reads as its quote, each line quoted, then the note', () => {
+  expect(
+    promptOf([{ id: 1, requestId: 'r', quote: ' a \n b\n', note: '왜?', addedAt: 0 }]),
+  ).toBe('> a\n>  b\n\n왜?')
 })
