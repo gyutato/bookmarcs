@@ -44,8 +44,8 @@ const comments = atom({ plugin: 'bookmarcs', key: 'comments' } as const, [], {
 // is ''.
 const NOT_ASKING: Asking = { requestId: '', quote: '' }
 const asking = atom({ plugin: 'bookmarcs', key: 'asking' } as const, NOT_ASKING)
-// The key of the Input that takes a note. While the ring is on it the
-// pane's letter keys are its typing.
+// The key of the Input that takes a note. While it is drawn the pane's
+// letter keys are typing.
 const NOTE = 'note'
 
 // What the pane drew last (the render hook's) and where its focus ring is
@@ -53,8 +53,8 @@ const NOTE = 'note'
 // once. The engine waits 50 ms for a `ui.key` answer, its `$` calls
 // included, then lets the key go on: Enter presses what the ring is on, the
 // delete mark too, and a letter goes to the prompt with the keyboard.
-type Shown = { list: readonly Bookmark[]; cursor: number; ring: string }
-const shown: Shown = { list: [], cursor: 0, ring: '' }
+type Shown = { list: readonly Bookmark[]; cursor: number; ring: string; isAsking: boolean }
+const shown: Shown = { list: [], cursor: 0, ring: '', isAsking: false }
 
 // The pane's keys, acted on one after another in the order pressed, once
 // their hook has answered (Shown says why it does not wait for them).
@@ -556,6 +556,16 @@ const TYPED = new Map([
 // Exported for the tests.
 export const keysOf = (key: string) => TYPED.get(key)?.split('')
 
+// Whether a key the pane would take goes on instead: a chord, or any key
+// while the note's Input is drawn, where it is typing. Not by where the ring
+// was last seen: that can trail the engine's, and a syllable an IME hands
+// over mid-word (`마` of 마크) would add a bookmark instead of being typed.
+// Exported for the tests.
+export const goesOn = (
+  { ctrl, meta }: { ctrl?: true; meta?: true },
+  { isAsking }: Pick<Shown, 'isAsking'>,
+) => Boolean(ctrl || meta || isAsking)
+
 // A bookmark's text in parts: a run of text, or a table's lines as they
 // were drawn, the spaces a selection leaves at their ends dropped.
 // Exported for the tests.
@@ -915,8 +925,9 @@ export const register: Register = on => {
       return next(e)
     }
 
-    // On the note's Input every key is its typing, Enter its submit.
-    if (e.ctrl || e.meta || shown.ring === NOTE) {
+    // While the note's Input is drawn every key is its typing, Enter its
+    // submit.
+    if (goesOn(e, shown)) {
       return next(e)
     }
 
@@ -944,6 +955,7 @@ export const register: Register = on => {
     const asks = await read($, comments)
     const held = await read($, asking)
     const isAsking = held.quote !== ''
+    shown.isAsking = isAsking
     // The keys row while the ring is on the note's Input, where the pane's
     // letter keys are typing.
     const isNoting = isAsking && e.props.isFocused && (await read($, ring)) === NOTE

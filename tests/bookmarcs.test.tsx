@@ -14,6 +14,7 @@ import {
   PALETTES,
   actOnKey,
   enterOn,
+  goesOn,
   jumpTo,
   keysOf,
   localZone,
@@ -712,7 +713,7 @@ test('Enter on a bookmark row jumps to the cursor, even from its delete or expan
 
     // Told from what the pane shows: the transcript's scroll is asked
     // before anything is awaited, which takes the key.
-    const taken = enterOn(pane.$, { list: THREE, cursor: 2, ring })
+    const taken = enterOn(pane.$, { list: THREE, cursor: 2, ring, isAsking: false })
     expect(asked).toEqual(['scroll'])
     expect(await taken).toBe(true)
 
@@ -727,12 +728,12 @@ test('Enter on a bookmark row jumps to the cursor, even from its delete or expan
   for (const ring of ['add', '']) {
     const pane = own(THREE, 2)
 
-    expect(await enterOn(pane.$, { list: THREE, cursor: 2, ring })).toBe(false)
+    expect(await enterOn(pane.$, { list: THREE, cursor: 2, ring, isAsking: false })).toBe(false)
     expect(pane.scrolled).toEqual([])
   }
 
   // With no bookmark, there is nothing to jump to.
-  expect(await enterOn(own([]).$, { list: [], cursor: 0, ring: 'jump:1' })).toBe(false)
+  expect(await enterOn(own([]).$, { list: [], cursor: 0, ring: 'jump:1', isAsking: false })).toBe(false)
 })
 
 test('a press on a bookmark scrolls the transcript first, then makes it the cursor', async () => {
@@ -1436,6 +1437,14 @@ test('/marcs-ask with no note takes it in the pane, the selection held', async (
   await ui.press({ key: 'send' })
   expect(box.text).toBe(`> ${ROW.text}\n\n어디까지가 합의인가요?`)
   await ui.unmount()
+})
+
+test('while a note is taken the pane lets every key go on to the Input', () => {
+  // Wherever the ring was last seen: `마` typed there is not `a` then `k`.
+  expect(goesOn({}, { isAsking: true })).toBe(true)
+  expect(goesOn({}, { isAsking: false })).toBe(false)
+  expect(goesOn({ ctrl: true }, { isAsking: false })).toBe(true)
+  expect(goesOn({ meta: true }, { isAsking: false })).toBe(true)
 })
 
 test('a comment reads as its quote, each line quoted, then the note', () => {
